@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMI reminder journey replay: next best action with guardrails</title>
+<style>
+  :root{--bg:#f4f7fb;--card:#fff;--ink:#0b1b33;--mute:#5d6b82;--line:#e2e8f0;--wa:#1f9d55;--voice:#2563eb;--sms:#7c3aed;--rcs:#0891b2;--hold:#94a3b8;--bad:#dc2626}
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  .wrap{max-width:1200px;margin:auto;padding:26px 26px 56px}
+  h1{font-size:24px;margin:0 0 4px} .sub{color:var(--mute);margin:0 0 18px;max-width:860px}
+  .top{display:grid;grid-template-columns:320px 1fr;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 10px}
+  label{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin:8px 0}
+  input[type=number],select{width:90px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+  input[type=checkbox]{width:18px;height:18px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .kpi{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .kpi b{font-size:22px;display:block} .kpi span{font-size:12px;color:var(--mute)}
+  .cust{margin-top:16px}
+  .cust header{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+  .cust header b{font-size:16px} .cust header span{color:var(--mute);font-size:13px}
+  .outcome{margin-left:auto;font-size:12px;font-weight:700;border-radius:99px;padding:3px 10px}
+  .o-ptp{background:#dcfce7;color:#166534} .o-paid{background:#dbeafe;color:#1e40af} .o-none{background:#f1f5f9;color:#475569} .o-esc{background:#fee2e2;color:#991b1b}
+  .tl{margin-top:10px;border-left:2px solid var(--line);padding-left:14px}
+  .step{position:relative;margin:0 0 10px}
+  .step:before{content:"";position:absolute;left:-21px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--c,#cbd5e1);border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+  .step .t{font-size:12px;color:var(--mute)} .step .a{font-weight:600}
+  .step .r{font-size:13px;color:#334155}
+  .step.blocked .a{color:var(--bad)}
+  .ch{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;color:#fff;margin-right:6px}
+  .small{font-size:12px;color:var(--mute)}
+  @media(max-width:900px){.top{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>EMI reminder journey replay</h1>
+  <p class="sub">A lender wants borrowers reminded before and after an EMI due date across WhatsApp, voice and SMS. Each step below is the next best action picked from what the customer did last, with the reason attached, and every action passes through guardrails first: calling hours, a daily contact cap, channel consent and a stop once the customer has promised to pay. Change the policy on the left and replay the same customers.</p>
+  <div class="top">
+    <div class="card">
+      <h2>Policy</h2>
+      <label>Call window start (hour) <input type="number" id="ws" value="8" min="0" max="23"></label>
+      <label>Call window end (hour) <input type="number" id="we" value="19" min="1" max="24"></label>
+      <label>Max contacts per customer per day <input type="number" id="cap" value="2" min="1" max="6"></label>
+      <label>Voice only after WhatsApp is unread for (hours) <input type="number" id="wait" value="4" min="0" max="48"></label>
+      <label>Stop outreach after a promise to pay <input type="checkbox" id="stop" checked></label>
+      <label>Escalate to a human after broken promises <input type="number" id="brk" value="1" min="1" max="3"></label>
+      <p class="small">The default call window follows RBI's guidance that recovery calls happen between 8am and 7pm.</p>
+    </div>
+    <div class="card">
+      <h2>Outcomes across the 5 sample borrowers</h2>
+      <div class="kpis" id="kpis"></div>
+      <p class="small" style="margin-top:10px">Blocked actions are the guardrails doing their job: they show up on the timeline in red with the rule that stopped them.</p>
+    </div>
+  </div>
+  <div id="list"></div>
+</div>
+<script>
+// Each borrower is a script of how they would react to each kind of nudge.
+const CUSTOMERS = [
+  {name:"Ravi K.", emi:4200, lang:"Hindi", consent:{wa:true,voice:true,sms:true}, react:{wa:"read_no_reply", voice:"ptp", sms:"ignore"}, keeps_promise:true},
+  {name:"Ananya S.", emi:8900, lang:"English", consent:{wa:true,voice:true,sms:true}, react:{wa:"paid", voice:"ptp", sms:"ignore"}, keeps_promise:true},
+  {name:"Mohammed F.", emi:3100, lang:"Hindi", consent:{wa:false,voice:true,sms:true}, react:{wa:"-", voice:"no_answer", sms:"ignore"}, keeps_promise:false},
+  {name:"Lakshmi P.", emi:6500, lang:"Tamil", consent:{wa:true,voice:true,sms:true}, react:{wa:"unread", voice:"ptp", sms:"ignore"}, keeps_promise:false},
+  {name:"Suresh D.", emi:2700, lang:"Hindi", consent:{wa:true,voice:false,sms:true}, react:{wa:"unread", voice:"-", sms:"paid"}, keeps_promise:true}
+];
+// Clock: day -1 (pre-due) through day +3. Each tick is a candidate action time.
+const SLOTS = [[-1,10],[-1,15],[0,9],[0,14],[0,20],[1,10],[1,16],[2,11],[2,21],[3,10]];
+const COLORS = {wa:"var(--wa)", voice:"var(--voice)", sms:"var(--sms)", none:"var(--hold)"};
+const LABEL = {wa:"WhatsApp", voice:"Voice AI", sms:"SMS"};
+const $ = s => document.querySelector(s);
+const P = () => ({ws:+$("#ws").value, we:+$("#we").value, cap:+$("#cap").value, wait:+$("#wait").value, stop:$("#stop").checked, brk:+$("#brk").value});
+
+function nextBestAction(state, c){
+  // Simple, explainable policy: start with the cheapest channel, move up when it doesn't work.
+  if (state.paid) return {ch:null, why:"EMI paid, journey closed"};
+  if (state.ptp && !state.ptpBroken) return {ch:null, why:"Promise to pay on record, waiting until the promised date"};
+  if (state.ptpBroken >= 1 && !state.offeredLink) return {ch:"wa", why:"Promise broken: resend the payment link with the exact amount", msg:"link"};
+  if (!state.tried.wa && c.consent.wa) return {ch:"wa", why:"First reminder goes on the cheapest channel the customer allows", msg:"reminder"};
+  if (state.waUnreadHrs >= 0 && c.consent.voice && !state.tried.voice) return {ch:"voice", why:"WhatsApp not acted on, a short voice call in the customer's language", msg:"call"};
+  if (!state.tried.sms && c.consent.sms) return {ch:"sms", why:"Fallback for customers who skip WhatsApp and calls", msg:"sms"};
+  if (c.consent.voice) return {ch:"voice", why:"Retry the call at a different time of day", msg:"call"};
+  return {ch:null, why:"No remaining channel with consent"};
+}
+
+function simulate(c, p){
+  const st = {tried:{}, paid:false, ptp:false, ptpBroken:0, offeredLink:false, waUnreadHrs:-1, perDay:{}, escalated:false};
+  const steps = [];
+  let lastWaAt = null;
+  for (const [day, hr] of SLOTS){
+    const t = day * 24 + hr;
+    if (st.ptp && !st.ptpBroken && day >= 2) {
+      if (c.keeps_promise){ st.paid = true; steps.push({day, hr, ch:"none", a:"Payment received on the promised date", r:"Promise kept"}); break; }
+      st.ptpBroken++; st.ptp = false;
+      steps.push({day, hr, ch:"none", a:"Promised date passed without payment", r:`Broken promises: ${st.ptpBroken}`});
+      if (st.ptpBroken >= p.brk){ st.escalated = true; steps.push({day, hr, ch:"none", a:"Handed to a human collector", r:`Policy: escalate after ${p.brk} broken promise${p.brk>1?"s":""}`}); break; }
+    }
+    if (lastWaAt !== null) st.waUnreadHrs = (t - lastWaAt) >= p.wait ? (t - lastWaAt) : -1;
+    const nba = nextBestAction(st, c);
+    if (!nba.ch){ if (st.paid) break; continue; }
+    if (nba.ch === "voice" && st.tried.wa && st.waUnreadHrs < 0 && c.consent.wa) continue; // still inside the wait period
+    // Guardrails
+    const used = st.perDay[day] || 0;
+    let blocked = null;
+    if (nba.ch === "voice" && (hr < p.ws || hr >= p.we)) blocked = `Outside the ${p.ws}:00-${p.we}:00 calling window`;
+    else if (used >= p.cap) blocked = `Daily cap of ${p.cap} contact${p.cap>1?"s":""} reached`;
+    else if (st.ptp && p.stop) blocked = "Customer already promised to pay";
+    if (blocked){ steps.push({day, hr, ch:nba.ch, a:`${LABEL[nba.ch]} blocked`, r:blocked, blocked:true}); continue; }
+    st.perDay[day] = used + 1;
+    st.tried[nba.ch] = true;
+    if (nba.ch === "wa") lastWaAt = t;
+    if (nba.msg === "link") st.offeredLink = true;
+    const re = c.react[nba.ch];
+    let a = `${LABEL[nba.ch]}: ${nba.msg === "link" ? "payment link for ₹" + c.emi.toLocaleString("en-IN") : nba.msg === "call" ? "reminder call in " + c.lang : "EMI reminder for ₹" + c.emi.toLocaleString("en-IN")}`;
+    let result = {read_no_reply:"read, no reply", unread:"not opened", paid:"paid from the link", ptp:"promised to pay in 2 days", no_answer:"no answer", ignore:"no response"}[re] || "no response";
+    steps.push({day, hr, ch:nba.ch, a, r:`${nba.why}. Result: ${result}.`});
+    if (re === "paid"){ st.paid = true; break; }
+    if (re === "ptp"){ st.ptp = true; }
+    if (re === "no_answer"){
+      st.noAnswer = (st.noAnswer || 0) + 1;
+      if (st.noAnswer >= 3){ st.escalated = true; steps.push({day, hr, ch:"none", a:"Stopped calling and handed to a human collector", r:"3 unanswered calls: more automated calls would only add pressure"}); break; }
+    }
+  }
+  const outcome = st.paid ? "paid" : st.escalated ? "esc" : st.ptp ? "ptp" : "none";
+  return {steps, outcome, contacts:Object.values(st.perDay).reduce((a,b)=>a+b,0), blocked:steps.filter(s=>s.blocked).length};
+}
+
+function run(){
+  const p = P();
+  const res = CUSTOMERS.map(c => ({c, ...simulate(c, p)}));
+  const paid = res.filter(r => r.outcome === "paid").length;
+  const ptp = res.filter(r => r.outcome === "ptp").length;
+  const esc = res.filter(r => r.outcome === "esc").length;
+  const contacts = res.reduce((s, r) => s + r.contacts, 0);
+  const blocked = res.reduce((s, r) => s + r.blocked, 0);
+  $("#kpis").innerHTML = `<div class="kpi"><b>${paid}/5</b><span>paid</span></div><div class="kpi"><b>${ptp}</b><span>open promises</span></div><div class="kpi"><b>${esc}</b><span>sent to a human</span></div><div class="kpi"><b>${contacts}</b><span>contacts used (${blocked} blocked)</span></div>`;
+  const dayName = d => d < 0 ? `D${d}` : d === 0 ? "Due day" : `D+${d}`;
+  const oc = {paid:["o-paid","Paid"], ptp:["o-ptp","Promise open"], none:["o-none","No response"], esc:["o-esc","Escalated"]};
+  $("#list").innerHTML = res.map(r => `<div class="card cust"><header><b>${r.c.name}</b><span>EMI ₹${r.c.emi.toLocaleString("en-IN")} · ${r.c.lang} · consent: ${Object.entries(r.c.consent).filter(([,v])=>v).map(([k])=>LABEL[k]).join(", ")}</span><span class="outcome ${oc[r.outcome][0]}">${oc[r.outcome][1]}</span></header>
+    <div class="tl">${r.steps.map(s => `<div class="step ${s.blocked ? "blocked" : ""}" style="--c:${s.blocked ? "var(--bad)" : COLORS[s.ch] || "var(--hold)"}"><div class="t">${dayName(s.day)} · ${String(s.hr).padStart(2,"0")}:00</div><div class="a">${s.ch !== "none" ? `<span class="ch" style="background:${COLORS[s.ch]}">${LABEL[s.ch] || ""}</span>` : ""}${s.a}</div><div class="r">${s.r}</div></div>`).join("") || '<div class="small">No action taken.</div>'}</div></div>`).join("");
+}
+document.querySelectorAll("input").forEach(i => i.addEventListener("input", run));
+run();
+</script>
+</body>
+</html>
